@@ -175,8 +175,8 @@ def _uses_local_omniroute() -> bool:
     return url.hostname in ("127.0.0.1", "localhost", "::1") and url.port == 20128
 
 
-def _stt_language() -> str:
-    return os.environ.get("ULTRON_STT_LANGUAGE", "").strip().lower() or "en"
+def _stt_language() -> str | None:
+    return os.environ.get("ULTRON_STT_LANGUAGE", "").strip().lower() or None
 
 
 def ensure_services() -> None:
@@ -546,40 +546,138 @@ class Brain:
 # -- ears ------------------------------------------------------------------------------------
 
 
+def _mic_candidates(sd) -> list[tuple[int, str]]:
+    devices = list(sd.query_devices())
+    mme = next(
+        (
+            i
+            for i, hostapi in enumerate(sd.query_hostapis())
+            if hostapi["name"] == "MME"
+        ),
+        None,
+    )
+    mics = [
+        (i, device["name"])
+        for i, device in enumerate(devices)
+        if device["max_input_channels"] > 0 and device["hostapi"] == mme
+    ]
+    if any(not _VIRTUAL.search(name) for _, name in mics):
+        return mics
+    return [
+        (i, device["name"])
+        for i, device in enumerate(devices)
+        if device["max_input_channels"] > 0
+        and device["hostapi"] != mme
+        and not _VIRTUAL.search(device["name"])
+    ]
+
+
 def pick_mic(wanted: str) -> int | None:
     import sounddevice as sd
 
-    mme = next(i for i, h in enumerate(sd.query_hostapis()) if h["name"] == "MME")
-    mics = [
-        (i, d["name"])
-        for i, d in enumerate(sd.query_devices())
-        if d["max_input_channels"] > 0 and d["hostapi"] == mme
-    ]
+    mics = _mic_candidates(sd)
     if wanted:
         hit = next((i for i, n in mics if wanted.lower() in n.lower()), None)
         if hit is not None:
             return hit
     default = sd.default.device[0]
-    if (
-        default is not None
-        and default >= 0
-        and not _VIRTUAL.search(sd.query_devices(default)["name"])
-    ):
-        return default
+    if default is not None and default >= 0:
+        device = sd.query_devices(default)
+        if device["max_input_channels"] > 0 and not _VIRTUAL.search(device["name"]):
+            return default
     return next((i for i, n in mics if not _VIRTUAL.search(n)), None)
 
 
 def list_mics() -> list[str]:
     import sounddevice as sd
 
-    mme = next(i for i, h in enumerate(sd.query_hostapis()) if h["name"] == "MME")
-    return [
-        d["name"]
-        for d in sd.query_devices()
-        if d["max_input_channels"] > 0
-        and d["hostapi"] == mme
-        and not _VIRTUAL.search(d["name"])
-    ]
+    return list(
+        dict.fromkeys(
+            name for _, name in _mic_candidates(sd) if not _VIRTUAL.search(name)
+        )
+    )
+
+
+class _CallbackInputReader:
+    def __init__(self, samplerate: int):
+        self.samplerate = samplerate
+        self.stream = None
+        self.chunks: queue.Queue = queue.Queue(maxsize=16)
+        self._input = np.empty(0, dtype=np.int16)
+        self._output = np.empty(0, dtype=np.int16)
+        self._input_count = 0
+        self._next_position = 0.0
+
+    def callback(self, indata, _frames, _time_info, _status):
+        samples = np.asarray(indata, dtype=np.int16)
+        if samples.ndim > 1:
+            samples = samples[:, 0]
+        buffer_start = self._input_count - len(self._input)
+        source = np.concatenate((self._input, samples))
+        total = self._input_count + len(samples)
+        positions = np.arange(
+            self._next_position,
+            total - 1,
+            self.samplerate / SR,
+            dtype=np.float64,
+        )
+        if len(positions):
+            indices = np.floor(positions).astype(np.int64) - buffer_start
+            fraction = positions - np.floor(positions)
+            values = source[indices] * (1 - fraction) + source[indices + 1] * fraction
+            converted = np.clip(np.rint(values), -32768, 32767).astype(np.int16)
+            self._output = np.concatenate((self._output, converted))
+            while len(self._output) >= CHUNK:
+                try:
+                    self.chunks.put_nowait(self._output[:CHUNK].copy())
+                except queue.Full:
+                    try:
+                        self.chunks.get_nowait()
+                    except queue.Empty:
+                        pass
+                    self.chunks.put_nowait(self._output[:CHUNK].copy())
+                self._output = self._output[CHUNK:]
+            self._next_position = positions[-1] + self.samplerate / SR
+        self._input_count = total
+        keep_from = max(buffer_start, int(self._next_position) - 1)
+        self._input = source[keep_from - buffer_start :]
+
+    def __enter__(self):
+        self.stream.__enter__()
+        return self
+
+    def __exit__(self, *exc):
+        return self.stream.__exit__(*exc)
+
+    def read(self, frames: int):
+        if frames != CHUNK:
+            raise ValueError(f"expected {CHUNK} frames, got {frames}")
+        return self.chunks.get(timeout=1).reshape(-1, 1), False
+
+
+def _open_mic_stream(sd, device: int | None):
+    selected = sd.default.device[0] if device is None else device
+    if selected is not None and selected >= 0:
+        info = sd.query_devices(selected)
+        api_name = sd.query_hostapis()[info["hostapi"]]["name"]
+        if api_name == "Windows WDM-KS":
+            samplerate = int(info["default_samplerate"])
+            reader = _CallbackInputReader(samplerate)
+            reader.stream = sd.InputStream(
+                samplerate=samplerate,
+                channels=1,
+                dtype="int16",
+                device=selected,
+                callback=reader.callback,
+            )
+            return reader
+    return sd.InputStream(
+        samplerate=SR,
+        channels=1,
+        dtype="int16",
+        blocksize=CHUNK,
+        device=device,
+    )
 
 
 # "Learn my voice" opens the voice setup in the window (recording there, never by ear:
@@ -595,11 +693,10 @@ class Ears:
     def _models(self):
         from faster_whisper import WhisperModel
 
-        # No ready-made offline "Ultron" detector exists, so a tiny Whisper model checks the
-        # first moment of every burst of speech (~0.3 s on an idle CPU), then base.en hears the rest.
+        # The wake phrase is English; the command model is multilingual and detects its language.
         wake = WhisperModel("tiny.en", device="cpu", compute_type="int8", cpu_threads=2)
         stt = WhisperModel(
-            os.environ.get("ULTRON_DESKTOP_STT", "base.en"),
+            os.environ.get("ULTRON_DESKTOP_STT", "base"),
             device="cpu",
             compute_type="int8",
         )
@@ -628,13 +725,7 @@ class Ears:
             self.restart.clear()
             dev = pick_mic(self.app.s["mic"])
             try:
-                with sd.InputStream(
-                    samplerate=SR,
-                    channels=1,
-                    dtype="int16",
-                    blocksize=CHUNK,
-                    device=dev,
-                ) as stream:
+                with _open_mic_stream(sd, dev) as stream:
                     log.info(
                         "Listening on %s",
                         sd.query_devices(dev)["name"]

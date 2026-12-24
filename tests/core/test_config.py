@@ -17,6 +17,7 @@ from ultron.core.config import (
     SandboxConfig,
     SchedulerConfig,
     SecurityConfig,
+    SelfDevelopmentConfig,
     UltronConfig,
     WhatsAppBaileysChannelConfig,
     generate_default_toml,
@@ -31,6 +32,14 @@ class TestDefaults:
         assert cfg.engine.default == "ollama"
         assert cfg.memory.default_backend == "sqlite"
         assert cfg.telemetry.enabled is True
+        assert cfg.self_development.enabled is False
+        assert cfg.self_development.github_owners == []
+
+    def test_self_development_config_defaults_and_toml(self) -> None:
+        settings = SelfDevelopmentConfig()
+        assert settings.install_commands == ["install-pure-python-wheels"]
+        assert settings.max_network_mb == 50
+        assert "[self_development]" in generate_default_toml(HardwareInfo())
 
     def test_engine_config_defaults(self) -> None:
         ec = EngineConfig()

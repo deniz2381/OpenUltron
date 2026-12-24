@@ -103,10 +103,16 @@ LOCAL_MODEL = os.environ.get("OMNIROUTE_LOCAL_FALLBACK", "qwen3.5:2b")
 _YES = re.compile(
     r"^\s*(yes|yeah|yep|yup|ok(ay)?|sure|send( it| now)?|go ahead|confirm(ed)?|do it|"
     # Up to two polite words, so "yes, please, Ultron" is long enough for Voice ID.
-    r"haan?|ha|ji|bhej( do|o)?|haan bhej( do)?)\b[\s.!,]*((please|sir|ultron)[\s.!,]*){0,2}$",
+    r"haan?|ha|ji|bhej( do|o)?|haan bhej( do)?|"
+    r"evet|tamam|onayla|onaylıyorum)\b"
+    r"[\s.!,]*((please|sir|ultron|lütfen|efendim)[\s.!,]*){0,2}$",
     re.I,
 )
-_NO = re.compile(r"^\s*(no|nope|nah|cancel|stop|don'?t|mat|nahi|rehne do)\b", re.I)
+_NO = re.compile(
+    r"^\s*(no|nope|nah|cancel|stop|don'?t|mat|nahi|rehne do|"
+    r"hayır|iptal|vazgeç|vazgeçtim|dur|yapma|gönderme)\b",
+    re.I,
+)
 _YES_AND = re.compile(
     r"^\s*(yes|yeah|yep|ok(ay)?|sure|go ahead|haan?)\b[\s,.!]*(.*)$", re.I
 )
@@ -476,6 +482,10 @@ _GUARD_CORE_TOOLS = (
     "You also have memory (remember, recall, forget), reminders (set_reminder, list_reminders, cancel_reminder), "
     "Google Calendar (calendar_events, add_calendar_event), morning_brief, read_screen (private, local), "
     "media_control, set_brightness, files (find_files, open_file, move_file), read_clipboard, lock_pc and power. "
+    "For GitHub capability research use self_improvement. It only stages allowlisted-owner projects and "
+    "pure-Python wheels in an isolated directory; it never executes candidate code or edits/merges source. "
+    "Queue research with action=request, explicitly run it with action=run, and use status/audit/disable "
+    "to inspect or stop it. Never enable the scheduler unless the user asks. "
 )
 _GUARD_BUGBOUNTY = (
     "For authorized bug-bounty work you have bugbounty_scope (start/show a session for a program the user is "
@@ -543,6 +553,7 @@ def _modules() -> tuple[Any, ...]:
         browser_control,
         pc_control,
         self_dev,
+        self_improvement,
         sentinel_mode,
     )
 
@@ -552,6 +563,7 @@ def _modules() -> tuple[Any, ...]:
         assistant_tools,
         sentinel_mode,
         self_dev,
+        self_improvement,
     ]
     if desktop_control_enabled():
         from ultron.server import desktop_control

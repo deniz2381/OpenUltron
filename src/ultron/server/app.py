@@ -292,6 +292,26 @@ def create_app(
     )
     app.state.channel_bridge = channel_bridge
     app.state.config = config
+    app.state.self_improvement_service = None
+    if config is not None and getattr(config, "self_development", None) is not None:
+        try:
+            from ultron.server import self_improvement
+
+            app.state.self_improvement_service = (
+                self_improvement.GitHubImprovementService(config.self_development)
+            )
+            self_improvement.configure_service(app.state.self_improvement_service)
+
+            @app.on_event("startup")
+            async def _start_self_improvement() -> None:
+                app.state.self_improvement_service.start()
+
+            @app.on_event("shutdown")
+            async def _stop_self_improvement() -> None:
+                app.state.self_improvement_service.stop()
+
+        except Exception as exc:
+            logger.warning("Self-improvement service unavailable: %s", exc)
     app.state._memory_backend_lock = threading.Lock()
     app.state.memory_backend = memory_backend
     app.state._owns_memory_backend = bool(own_memory_backend)
@@ -482,6 +502,9 @@ def create_app(
     app.include_router(upload_router)
     app.include_router(research_router)
     app.include_router(analytics_router)
+    from ultron.server.self_improvement_router import router as self_improvement_router
+
+    app.include_router(self_improvement_router)
     from ultron import ultron_voice
     from ultron.server import app_tracker, assistant_tools
     from ultron.server.ultron_brain import ultron_router

@@ -1578,6 +1578,28 @@ class SchedulerConfig:
 
 
 @dataclass(slots=True)
+class SelfDevelopmentConfig:
+    """Isolated, policy-limited GitHub project discovery and dependency staging."""
+
+    enabled: bool = False
+    interval_hours: int = 24
+    github_owners: list[str] = field(default_factory=list)
+    package_registries: list[str] = field(
+        default_factory=lambda: [
+            "https://pypi.org",
+            "https://files.pythonhosted.org",
+        ]
+    )
+    install_commands: list[str] = field(
+        default_factory=lambda: ["install-pure-python-wheels"]
+    )
+    max_disk_mb: int = 512
+    max_network_mb: int = 50
+    max_candidates: int = 3
+    max_packages: int = 20
+
+
+@dataclass(slots=True)
 class WorkflowConfig:
     """Workflow engine settings."""
 
@@ -1796,6 +1818,9 @@ class UltronConfig:
     security: SecurityConfig = field(default_factory=SecurityConfig)
     sandbox: SandboxConfig = field(default_factory=SandboxConfig)
     scheduler: SchedulerConfig = field(default_factory=SchedulerConfig)
+    self_development: SelfDevelopmentConfig = field(
+        default_factory=SelfDevelopmentConfig
+    )
     workflow: WorkflowConfig = field(default_factory=WorkflowConfig)
     sessions: SessionConfig = field(default_factory=SessionConfig)
     a2a: A2AConfig = field(default_factory=A2AConfig)
@@ -2502,6 +2527,17 @@ ssrf_protection = true
 # poll_interval = 60
 # db_path = ""                # Defaults to ~/.openjarvis/scheduler.db
 
+# [self_development]
+# enabled = false             # Opt in after configuring trusted owners
+# interval_hours = 24
+# github_owners = []          # Only repositories owned by these GitHub users are staged
+# package_registries = ["https://pypi.org", "https://files.pythonhosted.org"]
+# install_commands = ["install-pure-python-wheels"]
+# max_disk_mb = 512
+# max_network_mb = 50
+# max_candidates = 3
+# max_packages = 20
+
 # [channel.whatsapp_baileys]
 # auth_dir = ""               # Defaults to ~/.openjarvis/whatsapp_auth
 # assistant_name = "Ultron"
@@ -2556,6 +2592,7 @@ __all__ = [
     "SGLangEngineConfig",
     "SandboxConfig",
     "SchedulerConfig",
+    "SelfDevelopmentConfig",
     "SecurityConfig",
     "ServerConfig",
     "SessionConfig",

@@ -35,6 +35,9 @@ def is_hindi(text: str) -> bool:
     """Devanagari, or mostly Hindi words written in Latin letters."""
     if re.search("[\u0900-\u097f]", text):
         return True
+    # The word list is only safe against English: Turkish has "ne", "ki" and "kar" too.
+    if not VOICE.lower().startswith("en-"):
+        return False
     words = re.findall(r"[a-z]+", text.lower())
     hits = sum(w in _HINGLISH for w in words)
     return hits >= 2 and hits >= 0.25 * len(words)
